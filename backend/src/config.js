@@ -1,8 +1,11 @@
-require('dotenv').config();
+// Under Node (the scripts in src/database, the tests) the settings come from backend/.env.
+// On Cloudflare they are the Worker's variables and secrets, already in process.env.
+if (typeof WebSocketPair === 'undefined') require('dotenv').config();
 
 // Settings the server needs before it faces the public. In development every one of them
-// has a working default; with NODE_ENV=production the server refuses to start until they
-// are set, so a placeholder can never go live by accident.
+// has a working default; with NODE_ENV=production the server refuses every request until
+// they are set (see `problems`), so a placeholder can never go live by accident.
+// On Cloudflare they are set in wrangler.jsonc and with `wrangler secret put`.
 
 const DEV_JWT_SECRET = 'your-secret-key';
 const MIN_SECRET_LENGTH = 32;
@@ -16,12 +19,11 @@ const config = {
   appName: process.env.APP_NAME || 'Namma Rummy',
   legalOwner: process.env.LEGAL_OWNER || '',
   supportEmail: process.env.SUPPORT_EMAIL || '',
-  // How many proxies sit in front of the server (nginx, a hosting platform's router).
-  // Needed to see each player's own address instead of the proxy's.
-  trustProxy: parseInt(process.env.TRUST_PROXY, 10) || 0,
+  // What is missing for production; empty when nothing is
+  problems: [],
 };
 
-const problems = [];
+const { problems } = config;
 if (config.jwtSecret === DEV_JWT_SECRET || config.jwtSecret.length < MIN_SECRET_LENGTH) {
   problems.push(`JWT_SECRET must be a random text of at least ${MIN_SECRET_LENGTH} characters`);
 }
@@ -36,10 +38,6 @@ if (isProduction && process.env.SMS_TEST_CODE) {
   problems.push('SMS_TEST_CODE is for the tests only: remove it (set the TWILIO_* values to send real codes)');
 }
 
-if (isProduction && problems.length > 0) {
-  console.error('❌ The server is not ready for production. Set these in the environment (see .env.example):');
-  for (const problem of problems) console.error(`   - ${problem}`);
-  process.exit(1);
-}
+if (!isProduction) problems.length = 0; // development runs on the defaults
 
 module.exports = config;

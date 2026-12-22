@@ -11,7 +11,7 @@ extends Node
 
 ## The public game server the app store builds play on. It must start with https://.
 ## The release build scripts refuse to build while this is empty.
-const RELEASE_SERVER_URL := "https://namma-rummy.onrender.com"
+const RELEASE_SERVER_URL := "https://namma-rummy.rummy-backend.workers.dev"
 ## The game's own AdMob ad unit for full-screen ads (it contains a "/"), from the AdMob account.
 ## Store builds show ads only once this is filled in, together with the game's AdMob App ID
 ## (it contains a "~") in project.godot under admob/general/android/app_id. Test builds on a

@@ -1,4 +1,3 @@
-const Redis = require('ioredis');
 const GameEngine = require('../game/GameEngine');
 const Game = require('../models/Game');
 const User = require('../models/User');
@@ -16,7 +15,6 @@ const VoiceRelay = require('./VoiceRelay');
 const BotAccounts = require('../bots/BotAccounts');
 const RummyBots = require('../bots/RummyBots');
 
-const GAME_TTL_SECONDS = 86400; // 24 hours
 const CLEANUP_DELAY_MS = 300000; // 5 minutes
 const ROOM_CODE_LENGTH = 6;
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I, they get misread
@@ -50,54 +48,9 @@ class SocketManager {
     // table at a time, in either game
     this.donkey = null;
 
-    // Redis for room persistence
-    this.redis = this.connectRedis();
-
     this.setupSocketHandlers();
     // Resolves once the games of the previous run are back; nothing is answered before that
     this.ready = this.restoreGames();
-  }
-
-  // Redis is optional: games in progress are kept in the database either way (see restoreGames)
-  connectRedis() {
-    if (!process.env.REDIS_URL && !process.env.REDIS_HOST) {
-      console.log('ℹ️  REDIS_HOST not set, running without game persistence');
-      return null;
-    }
-
-    try {
-      const options = {
-        maxRetriesPerRequest: 3,
-        retryStrategy: (times) => (times > 5 ? null : Math.min(times * 200, 2000))
-      };
-      const redis = process.env.REDIS_URL
-        ? new Redis(process.env.REDIS_URL, options)
-        : new Redis({
-            host: process.env.REDIS_HOST,
-            port: process.env.REDIS_PORT || 6379,
-            password: process.env.REDIS_PASSWORD || undefined,
-            ...options
-          });
-
-      redis.on('error', (err) => {
-        console.warn('⚠️  Redis error:', err.message);
-      });
-
-      redis.on('connect', () => {
-        console.log('🔗 Redis connected successfully');
-      });
-
-      // Fired once the retry strategy gives up
-      redis.on('end', () => {
-        console.warn('⚠️  Redis connection failed, running without persistence');
-        this.redis = null;
-      });
-
-      return redis;
-    } catch (error) {
-      console.warn('⚠️  Redis initialization failed, running without persistence:', error.message);
-      return null;
-    }
   }
 
   // Brings back the games that were in progress when the server last stopped. Each one is
@@ -173,13 +126,11 @@ class SocketManager {
       console.error('Failed to restore games:', error.message);
     }
 
-    // Whatever else was open cannot be resumed (with Redis it still can: see loadGame)
-    if (!this.redis) {
-      try {
-        await Game.abandonUnfinished(restored);
-      } catch (error) {
-        console.error('Failed to close stale games:', error.message);
-      }
+    // Whatever else was open cannot be resumed
+    try {
+      await Game.abandonUnfinished(restored);
+    } catch (error) {
+      console.error('Failed to close stale games:', error.message);
     }
 
     // What was paid to sit at a game that is closed now goes back to its players
@@ -293,7 +244,7 @@ class SocketManager {
 
   // Keeps the game where a restart of the server will find it again
   async persistGame(gameEngine) {
-    await Promise.all([this.saveGameToRedis(gameEngine), this.saveSnapshot(gameEngine)]);
+    await this.saveSnapshot(gameEngine);
   }
 
   // Writes for one game go one after another, each storing the state as it is by then,
@@ -787,29 +738,9 @@ class SocketManager {
     this.donkey.matchmaker.cancel(userId);
   }
 
-  // Find a game in memory, or bring it back from Redis
+  // The games in progress all live in memory (restoreGames brings them back after a restart)
   async loadGame(gameId) {
-    let gameEngine = this.games.get(gameId);
-
-    if (!gameEngine && this.redis) {
-      try {
-        const gameData = await this.redis.get(`game:${gameId}`);
-        if (gameData) {
-          gameEngine = GameEngine.fromJSON(JSON.parse(gameData));
-          for (const [playerId, player] of gameEngine.players) {
-            // No person is connected to a game that was just restored; computer players are
-            player.connected = this.bots.isBot(playerId);
-            if (!player.left) this.userGames.set(playerId, gameId);
-          }
-          this.games.set(gameId, gameEngine);
-          this.scheduleTimer(gameEngine);
-        }
-      } catch (error) {
-        console.warn('⚠️  Failed to load game from Redis:', error.message);
-      }
-    }
-
-    return gameEngine || null;
+    return this.games.get(gameId) || null;
   }
 
   // `byId`: asked for by the game's id rather than its room code. A private table only takes
@@ -1065,17 +996,6 @@ class SocketManager {
     }
   }
 
-  async saveGameToRedis(gameEngine) {
-    if (!this.redis) return; // Skip if Redis not available
-    try {
-      const key = `game:${gameEngine.gameId}`;
-      const data = JSON.stringify(gameEngine.serialize());
-      await this.redis.setex(key, GAME_TTL_SECONDS, data);
-    } catch (error) {
-      console.warn('⚠️  Failed to save game to Redis:', error.message);
-    }
-  }
-
   async saveGameToDatabase(gameEngine, result) {
     try {
       // Update game status in database
@@ -1146,9 +1066,6 @@ class SocketManager {
       }
     }
 
-    if (this.redis) {
-      this.redis.del(`game:${gameId}`).catch(() => {});
-    }
     this.dropSnapshot(gameId);
     if (finalStatus === 'abandoned') {
       // Nobody won: whoever still has an entry in this game gets it back

@@ -1,0 +1,29 @@
+// The game server on Cloudflare Workers. `npm start` runs it on this PC (port 3001, the database
+// in backend/.env); `npm run deploy` (or deploy-cloudflare.bat in the folder above) puts it live.
+//
+// Secrets, set once with `npx wrangler secret put <NAME>` (deploy-cloudflare.bat asks for them):
+//   DATABASE_URL     the Neon database (Neon > Connect, connection pooling off)
+//   JWT_SECRET       a random text of 48+ characters (only checks logins from before 2026-10-17)
+//   LEGAL_OWNER      the person or company that publishes the app (privacy policy, terms)
+//   SUPPORT_EMAIL    an address players can write to
+//   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SERVICE_SID   optional: SMS codes
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "namma-rummy",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  // Node's crypto, Buffer and process.env, and TCP sockets for the database driver (pg)
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "GAME_SERVER", "class_name": "GameServer" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameServer"] }],
+  "vars": {
+    "NODE_ENV": "production",
+    "APP_NAME": "Namma Rummy"
+  },
+  // The server's console output, kept and searchable in the Cloudflare dashboard
+  "observability": { "enabled": true }
+  // A domain of your own, once it is on Cloudflare (the apps then never need a new address):
+  // "routes": [{ "pattern": "play.example.com", "custom_domain": true }]
+}

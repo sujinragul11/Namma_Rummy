@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const bcrypt = require('bcrypt');
+const bcrypt = require('../vendor/bcryptjs'); // see the note at its top
 const db = require('../database/db');
 const Coins = require('../models/Coins');
 

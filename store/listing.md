@@ -1,7 +1,10 @@
 # Namma Rummy: store listing
 
 Text and answers to paste into Google Play Console and App Store Connect.
-The game server runs at `https://namma-rummy.onrender.com` (Render; see `render.yaml`).
+The game server runs at `https://namma-rummy.rummy-backend.workers.dev` (Cloudflare, since
+2026-12-22; see `deploy-cloudflare.bat` and the README). Until then it was
+`https://namma-rummy.onrender.com` on Render: the Website, Privacy policy and account deletion
+addresses in Play Console and App Store Connect must be changed to the ones below.
 
 ## Identity
 
@@ -11,11 +14,11 @@ The game server runs at `https://namma-rummy.onrender.com` (Render; see `render.
 | Package name (Android) / Bundle ID (iOS) | `app.nammarummy.com` |
 | Category | Games > Card |
 | Price | Free, no in-app purchases, contains ads (Google AdMob, Android only) |
-| Website | `https://namma-rummy.onrender.com/` |
-| Privacy policy | `https://namma-rummy.onrender.com/privacy` |
-| Terms of use | `https://namma-rummy.onrender.com/terms` |
-| Account deletion | `https://namma-rummy.onrender.com/delete-account` |
-| app-ads.txt (AdMob) | `https://namma-rummy.onrender.com/app-ads.txt`, served by `backend/src/server.js`; AdMob only finds it when the Website above is the developer website in Play Console |
+| Website | `https://namma-rummy.rummy-backend.workers.dev/` |
+| Privacy policy | `https://namma-rummy.rummy-backend.workers.dev/privacy` |
+| Terms of use | `https://namma-rummy.rummy-backend.workers.dev/terms` |
+| Account deletion | `https://namma-rummy.rummy-backend.workers.dev/delete-account` |
+| app-ads.txt (AdMob) | `https://namma-rummy.rummy-backend.workers.dev/app-ads.txt`, served by `backend/src/app.js`; AdMob only finds it when the Website above is the developer website in Play Console |
 
 The package name cannot be changed after the first upload. To use another one, change it in
 `godot/export_presets.cfg` (three places) before you upload anything.
@@ -82,12 +85,12 @@ Screenshots still have to be taken from the finished game:
 
 | Question | Answer |
 |---|---|
-| Privacy policy | `https://namma-rummy.onrender.com/privacy` |
+| Privacy policy | `https://namma-rummy.rummy-backend.workers.dev/privacy` |
 | Ads | Yes, the app contains ads: a full-screen ad from Google AdMob when the player leaves the result of a finished game (never during a game or between its rounds), and rewarded videos the player chooses to watch for free play coins (Free Coins on the menu) |
 | App access | Restricted: an account is needed. Give the reviewer a test account (see below) |
 | Target audience | 18 and over. Not a choice any more: players stake coins on the games, which the stores treat as simulated gambling |
 | News app, Health, Financial features, Government | No |
-| Data deletion: can users request account deletion? | Yes. URL: `https://namma-rummy.onrender.com/delete-account` |
+| Data deletion: can users request account deletion? | Yes. URL: `https://namma-rummy.rummy-backend.workers.dev/delete-account` |
 
 **Content rating questionnaire** (category: Game)
 
@@ -183,11 +186,10 @@ account, and is how a forgotten password is reset. Suggested note:
 
 ## Before the first upload
 
-- [x] The backend runs on Render with https at `https://namma-rummy.onrender.com`, and that address
-      is in `RELEASE_SERVER_URL` (free plans while testing: switch both to paid in `render.yaml` before
-      the release, and before the free database's 30th day).
-- [ ] `RELEASE_SERVER_URL` in `godot/autoload/config.gd` is that address.
-- [ ] `https://namma-rummy.onrender.com/privacy`, `/terms` and `/delete-account` open in a browser and show
+- [x] The backend runs on Cloudflare with https at `https://namma-rummy.rummy-backend.workers.dev`
+      (deployed 2026-12-22 with `deploy-cloudflare.bat`; the account should be on Workers Paid).
+- [x] `RELEASE_SERVER_URL` in `godot/autoload/config.gd` is that address.
+- [ ] `https://namma-rummy.rummy-backend.workers.dev/privacy`, `/terms` and `/delete-account` open in a browser and show
       your name and support email.
 - [ ] Two demo accounts exist on that server for the reviewers.
 - [ ] The store build was played on a real phone against that server.

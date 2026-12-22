@@ -1,5 +1,7 @@
 const { Pool } = require('pg');
-require('dotenv').config();
+// Under Node (the scripts in src/database, the tests) the settings come from backend/.env.
+// On Cloudflare they are the Worker's variables and secrets, already in process.env.
+if (typeof WebSocketPair === 'undefined') require('dotenv').config();
 
 // Hosting platforms hand out one DATABASE_URL; a local setup uses the separate DB_* values.
 // A database reached over the internet (a host name with a domain in it) wants SSL; one on
@@ -37,7 +39,10 @@ pool.on('connect', () => {
 });
 
 pool.on('error', (err) => {
-  console.error('❌ PostgreSQL error:', err);
+  // On Cloudflare a connection the pool closes after its idle time reports "This socket has
+  // been closed" as it goes. That is the pool tidying up, not a fault.
+  if (err.client && err.client._ending) return;
+  console.error('❌ PostgreSQL error:', err.message);
 });
 
 module.exports = {

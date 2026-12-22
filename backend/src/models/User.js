@@ -1,5 +1,5 @@
 const db = require('../database/db');
-const bcrypt = require('bcrypt');
+const bcrypt = require('../vendor/bcryptjs'); // see the note at its top
 
 class User {
   // helper that hashes password, called by both register and update if needed

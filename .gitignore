@@ -5,6 +5,10 @@ node_modules/
 .env
 .env.*
 !.env.example
+.dev.vars*
+
+# What wrangler keeps of the server it runs on this PC (npm start)
+.wrangler/
 
 # Built apps, the Android build template and Godot's import cache
 build/

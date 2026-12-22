@@ -1,6 +1,7 @@
 # Rummy Multiplayer Game
 
-A real-time multiplayer Rummy card game built with Node.js backend and React Native mobile app.
+A real-time multiplayer Rummy card game: a game server made with Hono on Cloudflare Workers,
+and a Godot game client (the older React Native app in `mobile/` uses the same server).
 
 ## Features
 
@@ -16,7 +17,6 @@ A real-time multiplayer Rummy card game built with Node.js backend and React Nat
 - **Cross-platform**: Works on iOS and Android
 - **Persistent Games**: Finished games and results are saved to PostgreSQL database
 - **Games survive a server restart**: every game in progress is kept in the database after each move; when the server comes back the players are put back at their table with the same cards, and the turn clock starts again
-- **Redis (optional)**: a second place to keep running games; not needed
 - **Stay logged in**: a login lasts until the player logs out, through closing the app, restarts and days away. The server keeps each login (only a hash of its token) and checks it on every request and connection, so logging out, deleting the account or `npm run revoke-logins` ends it at once
 - **Things to throw**: a small button beside each opponent at the table opens 20 playful items (an aruval, a knife, a ghost, a cake, chocolate, a tomato, an egg, a bomb, a chappal, a coconut, a hammer, a boxing glove, a firecracker, a chili, ice, a balloon, a rose, a crown, chai, money). The chosen one flies from the thrower's picture to that player's and plays its own cartoon scene there, seen by the whole table. It never touches the cards, the turn or the clock (`godot/scenes/table_throws.gd`, `backend/src/socket/Throwables.js`)
 
@@ -36,12 +36,16 @@ restored seat are saved together; insufficient coins leave both the balance and 
 seat unchanged.
 
 ### Backend
-- **Node.js** with Express.js
-- **Socket.IO** for real-time communication
-- **PostgreSQL** for data persistence
-- **Redis** for caching and session management
+- **Cloudflare Workers** with one **Durable Object** (`GameServer`) that runs the whole game:
+  every connection, the tables in play, matchmaking and the computer players live in it, as
+  they lived in one Node process before (moved from Render and Express on 2026-12-22)
+- **Hono** for the HTTP API and the web pages (`backend/src/app.js`)
+- **Socket.IO v4** wire protocol for real-time play, spoken by `backend/src/realtime/SocketServer.js`
+  (the socket.io package cannot run on Cloudflare; the apps' clients are unchanged)
+- **PostgreSQL** on Neon for data persistence, through `pg` over Cloudflare's TCP sockets
 - **Login tokens** kept as server-side sessions (`backend/src/models/Session.js`)
-- **bcrypt** for password hashing
+- **bcrypt** password hashes, checked with a copy of bcryptjs that lets the game run on while
+  it works (`backend/src/vendor/bcryptjs.js`)
 
 ### Mobile App
 - **React Native** with Expo
@@ -56,7 +60,13 @@ seat unchanged.
 rummy-multiplayer/
 ├── backend/
 │   ├── src/
-│   │   ├── server.js              # Main server file
+│   │   ├── worker.js              # Cloudflare Worker: sends every request to the GameServer
+│   │   ├── GameServer.js          # The Durable Object that runs the game
+│   │   ├── app.js                 # HTTP API and web pages (Hono)
+│   │   ├── realtime/
+│   │   │   └── SocketServer.js    # Socket.IO v4 server on Cloudflare WebSockets
+│   │   ├── testing/
+│   │   │   └── test-worker.js     # The server as the tests run it (fixed deals, outages)
 │   │   ├── config.js              # Settings that must be set before going public
 │   │   ├── pages.js               # Privacy policy, terms and account deletion web pages
 │   │   ├── database/
@@ -74,9 +84,9 @@ rummy-multiplayer/
 │   │       ├── SocketManager.js   # WebSocket management
 │   │       └── FriendsManager.js  # Friends lists, who is online, invitations
 │   ├── package.json
-│   ├── .env
-│   ├── .env.example               # What a public server needs in its .env
-│   └── Dockerfile, docker-compose.yml
+│   ├── wrangler.jsonc             # The Worker's Cloudflare settings
+│   ├── .env                       # This PC's database (npm start)
+│   └── .env.example
 ├── mobile/
 │   ├── src/
 │   │   ├── screens/
@@ -147,9 +157,8 @@ The backend runs from `backend/`; every `expo` command runs from `mobile/`.
 
 ### Prerequisites
 
-1. **Node.js** (v16 or higher)
+1. **Node.js** (v20 or higher)
 2. **PostgreSQL** database
-3. **Redis** server (optional, see below)
 4. **Expo Go** from the Play Store / App Store on your phone, on the same Wi-Fi as your PC.
    The store version only runs the newest Expo SDK; this project is on SDK 57. If Expo Go says
    the project is incompatible, upgrade the project (`npx expo install expo@latest`, then
@@ -196,14 +205,15 @@ npm run migrate
 npm start
 ```
 
-The backend will run on `http://localhost:3001`
+The backend will run on `http://localhost:3001`. `npm start` runs the same Cloudflare Worker
+that runs live, on this PC (`wrangler dev`, with the database in `backend/.env`), and restarts
+it whenever a backend file is saved. The first time, Windows may ask whether `workerd` may use
+the network: allow it on private networks, or phones on the Wi-Fi cannot reach the server.
 
 Games in progress survive a restart of the server: each one is written into its row of the
 `games` table (column `snapshot`, which the server adds by itself) before a move is answered,
 and loaded again at startup. The players see "Reconnecting..." for a few seconds and then play
-on. So `npm run dev`, which restarts the server whenever a backend file is saved, no longer
-ends the games on it. Redis is optional and not needed for this (`REDIS_HOST=localhost` or
-`REDIS_URL=...` in `backend/.env` keeps a second copy there).
+on, so a restart after saving a file does not end the games on it.
 
 ### Mobile App Setup
 
@@ -352,6 +362,10 @@ godot --headless --path . res://tests/phone_tour.tscn -- --profile=phonetour --s
 # (stand-in ads; needs the normal 12 s break between rounds, so not a server started with
 # NEXT_ROUND_SECONDS)
 godot --headless --path . res://tests/ads_policy.tscn -- --profile=adstest --server=http://127.0.0.1:3101
+
+# The game connection packet by packet (run from backend/, about a minute): what the apps'
+# Socket.IO clients rely on, and what a broken or hostile client must not get away with
+node tests/socket-protocol.js --url=http://127.0.0.1:3101
 
 # Computer players (run from backend/). Whole games of computer players only, no server:
 node tests/bots-brain.js --games=40
@@ -589,81 +603,54 @@ npm test
 
 ### Backend Deployment
 
-The apps in the stores need the backend on a public address with HTTPS. One small Linux
-machine runs everything: the game server, PostgreSQL and Redis in Docker, with Caddy in
-front for HTTPS. Games in progress live in that one process, so run one copy only.
+The game server runs on **Cloudflare**: a Worker that sends every request to one Durable
+Object, `GameServer`, which runs the whole game (connections, tables, matchmaking, computer
+players, the HTTP API). There is one game server for all players, as before; Cloudflare starts
+it near India the first time (`locationHint: "apac"`, the database is in Singapore) and keeps
+it there. The database stays on **Neon** (PostgreSQL), reached over TLS.
 
-**On Render (render.com), with no server to look after:**
+What it needs:
+- A Cloudflare account on the **Workers Paid** plan (5 USD a month, includes 10 million
+  requests, 1 million Durable Object requests and 400,000 GB-s, which one always-on game server
+  fits in). Outgoing traffic is not charged, so voice chat costs no bandwidth. On the free plan
+  every 20 messages a phone sends count as one of its 100,000 requests a day, and voice chat
+  sends 25 a second per player talking.
+- `backend/.env.neon` with the Neon address (`NEON_DATABASE_URL=...`), or the address at hand.
 
-Render runs the backend straight from a Git repository and gives it HTTPS at
-`https://<name>.onrender.com`. `render.yaml` in this folder describes the service and its
-PostgreSQL database, so Render creates both in one step.
+To deploy, double-click **`deploy-cloudflare.bat`** in this folder. The first run logs in to
+Cloudflare in the browser (and asks for a `workers.dev` subdomain if the account has none),
+asks who publishes the app and a support email (they appear on the privacy policy), and keeps
+them with the database address and a new `JWT_SECRET` in `backend/.env.cloudflare.json` (keep
+it private). Every run then runs `migrate.js` against the database (safe to repeat), deploys
+with `wrangler deploy`, and checks `/health`. It prints the address, for example
+`https://namma-rummy.<subdomain>.workers.dev`; open `/health`, `/privacy`, `/terms` and
+`/delete-account` there.
 
-1. Put this folder (`rummy-multiplayer`) into a private GitHub repository. `.gitignore`
-   keeps `node_modules`, `.env` files, builds and `build/` out of it.
-2. On render.com sign in with GitHub, choose **New > Blueprint**, pick the repository, and
-   confirm. Render reads `render.yaml`, asks for `LEGAL_OWNER` and `SUPPORT_EMAIL` (they
-   appear on the privacy policy), makes `JWT_SECRET` itself, and creates the web service
-   `namma-rummy` and the database `namma-rummy-db` in Singapore, on the plans named in
-   `render.yaml` (free to try; Starter and Basic-256mb for the real game).
-   The first build takes a few minutes; `node src/database/migrate.js` runs on every start,
-   so the tables are created and kept up to date by themselves.
-3. Open `https://namma-rummy.onrender.com/health`, `/privacy`, `/terms` and
-   `/delete-account` in a browser (the name has a random suffix if `namma-rummy` is taken;
-   the service page shows the real address).
-4. Put that address into `RELEASE_SERVER_URL` in `godot/autoload/config.gd` and build the
-   apps (next section). To try the live server with the test `.apk` first, type the address
-   into the Server field on the login screen.
-5. **SMS codes for sign-up and forgotten passwords.** Until this is done the server makes
-   accounts without checking the number (its log says "Phone numbers are NOT verified"), and
-   "Forgot password?" cannot work. Make an account on twilio.com, then in the Twilio console:
-   *Verify > Services > Create new*, name it "Namma Rummy", code length 6. Copy the
-   **Account SID** and **Auth Token** (console home page) and the service's **Service SID**
-   (starts with `VA`). On the Render service page, *Environment > Add Environment Variable*:
-   `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID`, then save (Render
-   restarts the server). The log then says "Sign-up codes are sent by SMS". Twilio charges per
-   code sent (see twilio.com/verify/pricing); a trial account only sends to numbers you have
-   verified in the console. Under *Verify > Geo permissions*, allow the countries players are in.
+Then put the address into `RELEASE_SERVER_URL` in `godot/autoload/config.gd` and build the
+apps (next section). Better: a domain of your own on Cloudflare (the `routes` line in
+`backend/wrangler.jsonc`), so the next change of host needs no app update. Moving away from
+Render needed one, because every installed app knew only `namma-rummy.onrender.com`.
 
-Every later `git push` deploys by itself (players see "Reconnecting..." for a few seconds;
-games in progress survive, they are kept in the database). Logs and the environment variables
-are on the service's page in the dashboard. Do not use the free plans for the real game: the
-free web service sleeps after 15 minutes without visitors, which ends every game in
-progress, and the free database is deleted after 30 days.
+**SMS codes for sign-up and forgotten passwords.** Until this is done the server makes
+accounts without checking the number (its log says "Phone numbers are NOT verified"), and
+"Forgot password?" cannot work. Make an account on twilio.com, then in the Twilio console:
+*Verify > Services > Create new*, name it "Namma Rummy", code length 6. Copy the **Account
+SID** and **Auth Token** (console home page) and the service's **Service SID** (starts with
+`VA`), add them to `backend/.env.cloudflare.json` as `TWILIO_ACCOUNT_SID`,
+`TWILIO_AUTH_TOKEN` and `TWILIO_VERIFY_SERVICE_SID`, and run `deploy-cloudflare.bat` again.
+Twilio charges per code sent (see twilio.com/verify/pricing); a trial account only sends to
+numbers you have verified in the console. Under *Verify > Geo permissions*, allow the
+countries players are in.
 
-**On DigitalOcean (or any Ubuntu machine you can ssh into):**
+Every deployment restarts the game server: players see "Reconnecting..." for a few seconds,
+and games in progress carry on (they are kept in the database). The server's log is in the
+Cloudflare dashboard (*Workers & Pages > namma-rummy > Logs*), or live with
+`npx wrangler tail` in `backend/`. `npm run revoke-logins` and `npm run chat-reports` run on
+this PC: give them the live database with `DATABASE_URL` set in that window.
 
-1. Create a Droplet: Ubuntu 24.04, the Basic plan with 2 GB of memory is plenty (1 GB
-   works), in the region nearest your players (Bangalore for India). Add your SSH key
-   (`%USERPROFILE%\.ssh\id_ed25519.pub` on this PC) so you can log in without a password,
-   and switch on weekly backups if you want DigitalOcean to keep copies of the whole machine.
-2. Give it a name: in your domain's DNS add an A record, for example `rummy.yourdomain.com`,
-   pointing at the Droplet's IP address. The HTTPS certificate is issued for that name, so
-   the record must exist before the next step. (No domain yet? `<ip-with-dashes>.sslip.io`,
-   e.g. `203-0-113-10.sslip.io`, resolves to that IP without any setup; good enough to try,
-   not for the store listing.)
-3. On this PC run `deploy-server.bat root@<droplet ip> rummy.yourdomain.com`. The first run
-   asks for the publisher's name and a support email (they appear on the privacy policy),
-   makes the secrets into `backend/.env.production` (keep that file private and keep a copy),
-   uploads the backend, installs Docker and Caddy on the machine, starts everything, sets up
-   a daily database dump in `/opt/rummy/backups`, and checks `https://rummy.yourdomain.com/health`.
-4. Open `https://rummy.yourdomain.com/health`, `/privacy`, `/terms` and `/delete-account`
-   in a browser.
-5. Put `https://rummy.yourdomain.com` into `RELEASE_SERVER_URL` in `godot/autoload/config.gd`
-   and build the apps (next section). To try the live server with the test `.apk` first,
-   type the name into the Server field on the login screen.
-
-To update the server after a code change, run the same `deploy-server.bat` command again:
-it uploads the code and restarts only what changed (players see "Reconnecting..." for a few
-seconds; games in progress survive). Logs: `ssh root@<ip>`, then
-`cd /opt/rummy && docker compose logs -f server`.
-
-**By hand, or on another host:** copy `backend/.env.example` to `.env` and fill it in (with
-`NODE_ENV=production` the server refuses to start until `JWT_SECRET`, `LEGAL_OWNER` and
-`SUPPORT_EMAIL` are set); then either `docker compose --env-file .env up -d --build` in
-`backend/`, or `npm ci --omit=dev`, `npm run migrate`, `npm start` next to your own
-PostgreSQL. Put a reverse proxy with an HTTPS certificate in front of port 3001 (it has to
-pass WebSocket connections through) and set `TRUST_PROXY` to the number of proxies.
+Run one game server against a database, never two: each one closes, at its start, the games
+it did not bring back itself, and gives back their entries. So the old Render service must
+stay off once the Cloudflare one plays on the same database.
 
 ### Publishing to Google Play and the App Store
 

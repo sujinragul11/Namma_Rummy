@@ -1,5 +1,4 @@
 const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
 const db = require('../database/db');
 const config = require('../config');
 
@@ -24,6 +23,25 @@ const hash = (token) => crypto.createHash('sha256').update(token).digest('hex');
 // The token is not (or no longer) a login. Any other error while checking one, such as the
 // database not answering, says nothing about the token: the app keeps it and tries again.
 const ended = (message = ENDED) => Object.assign(new Error(message), { sessionEnded: true });
+
+// The payload of an old login token (a JWT signed with HS256 by JWT_SECRET), or null when the
+// signature is wrong or the token has run out.
+const oldTokenPayload = (token, secret) => {
+  const [header, payload, signature] = token.split('.');
+  const expected = crypto.createHmac('sha256', secret).update(`${header}.${payload}`).digest();
+  const given = Buffer.from(signature, 'base64url');
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return null;
+  try {
+    if (JSON.parse(Buffer.from(header, 'base64url').toString()).alg !== 'HS256') return null;
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString());
+    const now = Date.now() / 1000;
+    if (typeof claims.exp === 'number' && now >= claims.exp) return null;
+    if (typeof claims.nbf === 'number' && now < claims.nbf) return null;
+    return claims;
+  } catch (error) {
+    return null;
+  }
+};
 
 class Session {
   // The server does this at every start as well as in migrate.js, so an existing database
@@ -79,12 +97,8 @@ class Session {
   // hours. Phones that still hold one stay logged in until it runs out; from their next login
   // on they get a login that lasts.
   static async verifyOldToken(token) {
-    let payload;
-    try {
-      payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
-    } catch (error) {
-      throw ended();
-    }
+    const payload = oldTokenPayload(token, config.jwtSecret);
+    if (!payload) throw ended();
     const userId = Number(payload && payload.id);
     if (!Number.isInteger(userId)) throw ended();
     const result = await db.query(`SELECT 1 FROM users WHERE id = $1`, [userId]);
