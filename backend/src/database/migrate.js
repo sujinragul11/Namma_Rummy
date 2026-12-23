@@ -4,6 +4,7 @@ const Avatar = require('../models/Avatar');
 const DailyBonus = require('../models/DailyBonus');
 const AdReward = require('../models/AdReward');
 const Session = require('../models/Session');
+const AppRelease = require('../models/AppRelease');
 
 const createTables = async () => {
   try {
@@ -128,6 +129,9 @@ const createTables = async () => {
 
     // Logins, which last until the player logs out; the server also does this at every start
     await Session.ensureSchema();
+
+    // The newest app in each store, for the update box; the server also does this at every start
+    await AppRelease.ensureSchema();
 
     console.log('✅ All tables created successfully!');
 

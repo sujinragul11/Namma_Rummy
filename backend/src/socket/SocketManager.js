@@ -5,6 +5,7 @@ const Coins = require('../models/Coins');
 const Avatar = require('../models/Avatar');
 const DailyBonus = require('../models/DailyBonus');
 const AdReward = require('../models/AdReward');
+const AppRelease = require('../models/AppRelease');
 const Session = require('../models/Session');
 const db = require('../database/db');
 const { FriendsManager, WatchedMap } = require('./FriendsManager');
@@ -12,6 +13,7 @@ const Matchmaker = require('./Matchmaker');
 const ChatManager = require('./ChatManager');
 const Throwables = require('./Throwables');
 const VoiceRelay = require('./VoiceRelay');
+const AppUpdates = require('./AppUpdates');
 const BotAccounts = require('../bots/BotAccounts');
 const RummyBots = require('../bots/RummyBots');
 
@@ -27,6 +29,7 @@ class SocketManager {
     this.chat = new ChatManager(this); // messages and emoji reactions at the table
     this.throwables = new Throwables(this); // a cake, a tomato... thrown at another player's picture
     this.voice = new VoiceRelay(this); // voice chat: what a player says reaches their own table only
+    this.appUpdates = new AppUpdates(this); // a newer app is out: told to the version that cannot ask
     // Computer players who fill the empty seats of a Play Now table nobody else came to
     this.bots = new RummyBots(this, BotAccounts);
     // "Play Now": players looking for a table, seated together without a room code
@@ -81,6 +84,11 @@ class SocketManager {
       await Session.ensureSchema();
     } catch (error) {
       console.error('Failed to prepare the database for logins:', error.message);
+    }
+    try {
+      await AppRelease.ensureSchema();
+    } catch (error) {
+      console.error('Failed to prepare the database for app releases:', error.message);
     }
     try {
       await BotAccounts.prepare(); // before the games come back: they may have computer players
@@ -312,6 +320,7 @@ class SocketManager {
         Coins.balance(userId)
           .then(balance => this.sendCoins(userId, balance))
           .catch(error => console.error('Failed to read a balance:', error.message));
+        this.appUpdates.greet(socket);
       });
 
       // Replies go through the acknowledgement callback when the client passes one

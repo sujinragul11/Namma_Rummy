@@ -50,6 +50,8 @@ signal chat_blocks_changed
 ## A player at our table (ourselves included) threw one of THROWABLES at another player's
 ## picture: {"id", "from", "to", "item"}, the two being user ids.
 signal item_thrown(toss: Dictionary)
+## The server has said whether a newer version of the app is out (see `update`).
+signal update_changed
 
 const HTTP_TIMEOUT := 10.0
 ## What the server answers to a move when it no longer has the table we are sitting at.
@@ -147,6 +149,13 @@ var chat_log: Array = []
 ## The players we blocked in the chat, as {"id", "username"}: nothing they write or send at a
 ## table reaches us. The server keeps the list with our account.
 var chat_blocked: Array = []
+## What the server said about this version of the app: {"latestVersion", "minimumVersion",
+## "storeUrl", "updateAvailable", "updateRequired"}. Empty until it has been asked.
+var update: Dictionary = {}
+## This app as the server is told it: the version in project.godot, and "android", "ios" or
+## the PC's system. Tests set them to play an older phone app.
+var app_version: String = str(ProjectSettings.get_setting("application/config/version", ""))
+var app_platform: String = OS.get_name().to_lower()
 var socket: SocketIOClient
 ## Donkey Master, the second game, on the same login, connection and coins (see DonkeyClient).
 var donkey: DonkeyClient
@@ -173,6 +182,7 @@ var _ad_reward_retry_at := 0  # the same for the free coins when their day has t
 var _ads_unreported := 0  # videos watched whose report has not reached the server yet
 var _ads_reporting := false
 var _donkey_chat_room := ""  # the Donkey Master table whose chat chat_log holds
+var _update_checking := false
 
 
 func _ready() -> void:
@@ -229,7 +239,7 @@ func is_online() -> bool:
 ## Opens the game connection again with the same login, e.g. after the server address changed.
 func reconnect() -> void:
 	if is_logged_in():
-		socket.open(server_url, {"token": token})
+		socket.open(server_url, _socket_auth())
 
 
 func set_server_url(url: String) -> void:
@@ -686,7 +696,7 @@ func update_profile(username: String) -> Dictionary:
 		Config.save_login(token, user)
 	# The server reads the name once, when the socket connects; connecting again makes tables,
 	# invitations and friends lists show the new one
-	socket.open(server_url, {"token": token})
+	socket.open(server_url, _socket_auth())
 	auth_changed.emit()
 	profile_changed.emit()
 	notice.emit("info", "Profile saved")
@@ -1011,6 +1021,49 @@ func _forget_ad_reward() -> void:
 	ad_reward_changed.emit()
 
 
+# ---------- a newer version of the app ----------
+
+## Asks the server whether a newer version of this app is out; `update` and update_changed
+## have the answer. No login needed. A server that cannot be reached leaves `update` as it was.
+func check_for_update() -> void:
+	if _update_checking:
+		return
+	_update_checking = true
+	var query := "?platform=%s&version=%s" % [app_platform.uri_encode(), app_version.uri_encode()]
+	var response: Dictionary = await _http(HTTPClient.METHOD_GET, "/api/app/version" + query)
+	_update_checking = false
+	if not response.ok:
+		return
+	update = response.data
+	update_changed.emit()
+
+
+## True when a newer version is out: the player is offered it.
+func update_available() -> bool:
+	return update.get("updateAvailable", false) == true
+
+
+## True when this version may no longer play: the player is asked for nothing but the update.
+func update_required() -> bool:
+	return update.get("updateRequired", false) == true
+
+
+## Opens the store at the game's page. On Android the Play Store app itself, if the phone has it.
+## Tests pass an `opener` that only notes the address (it answers like OS.shell_open).
+func open_store(opener := Callable()) -> void:
+	if not opener.is_valid():
+		opener = OS.shell_open
+	var page := str(update.get("storeUrl", ""))
+	if page.is_empty():
+		return
+	var marker := "play.google.com/store/apps/details?id="
+	if app_platform == "android" and page.contains(marker):
+		var in_app := "market://details?id=" + page.get_slice(marker, 1)
+		if opener.call(in_app) == OK:
+			return
+	opener.call(page)
+
+
 # ---------- friends ----------
 
 ## Asks a player to be our friend. If they had already asked us, this accepts.
@@ -1214,8 +1267,15 @@ func _set_login(new_token: String, new_user: Dictionary) -> void:
 	coins_changed.emit()
 	if remember_login:
 		Config.save_login(token, user)
-	socket.open(server_url, {"token": token})
+	socket.open(server_url, _socket_auth())
 	auth_changed.emit()
+
+
+# What the game connection opens with: the login, and which app this is. The server sends the
+# apps that do not say (1.0.7 and older) a message when a newer one is out; this one asks
+# for itself (check_for_update).
+func _socket_auth() -> Dictionary:
+	return {"token": token, "app": {"version": app_version, "platform": app_platform}}
 
 
 ## Returns {"ok": bool, "error": String, "data": Dictionary}. `body` is sent as JSON, or as it

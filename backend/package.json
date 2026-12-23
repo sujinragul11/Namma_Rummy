@@ -13,7 +13,8 @@
     "deploy": "wrangler deploy",
     "migrate": "node src/database/migrate.js",
     "revoke-logins": "node src/database/revoke-logins.js",
-    "chat-reports": "node src/database/chat-reports.js"
+    "chat-reports": "node src/database/chat-reports.js",
+    "app-version": "node src/database/app-version.js"
   },
   "dependencies": {
     "dotenv": "^16.3.1",

@@ -411,6 +411,17 @@ godot --path . res://tests/friends_tour.tscn -- --profile=friendstour --server=h
 
 # Store rules: delete an account in the app, privacy links, no developer options in a store build
 godot --headless --path . res://tests/store_release.tscn -- --profile=storetest --server=http://127.0.0.1:3101 --store-build
+
+# "Update available": the box an older phone app shows when it starts (Update now / Later,
+# "Update needed" with no way past it, never over a table, asked again after a long time in the
+# background), and the server side (run from backend/): the version check, the script behind
+# set-app-version.bat, and the message for 1.0.7, which cannot ask. Its test backend must read a
+# new announcement at once:
+#   APP_RELEASE_CACHE_SECONDS=0 node tests/test_server.js --fresh --port=3101 --db=My_Rummy_test
+godot --headless --path . res://tests/update_tour.tscn -- --profile=updatetest --server=http://127.0.0.1:3101 --db=My_Rummy_test
+node tests/app-version.js --url=http://127.0.0.1:3101 --db=My_Rummy_test
+# and pictures of the box, with no server
+godot --path . res://tests/update_preview.tscn -- --profile=updatepreview --mute --shots=<folder>
 ```
 
 ## Game Rules
@@ -514,6 +525,11 @@ Register, login and delete accept 40 requests per 5 minutes from one address, th
 ### Web pages
 - `/privacy`, `/terms` - Privacy policy and terms of use, linked from the app and the store listings
 - `/delete-account` - Delete an account without the app (Google Play asks for this link)
+
+### App updates
+- `GET /api/app/version?platform=android&version=1.0.8` - Is a newer app out? Answers `latestVersion`,
+  `minimumVersion`, `storeUrl`, `updateAvailable` and `updateRequired`; asked by the app at every start,
+  no login needed. Set with `set-app-version.bat` (see Publishing)
 
 ### WebSocket Events
 
@@ -674,7 +690,25 @@ The store texts, the graphics and the answers for the store forms are in `store/
    upload the `.aab` to a testing track first.
 4. For every later upload run `build-android.bat bump` (Google Play refuses a version code it
    has already seen). For a new version number shown to players, change `config/version` in
-   `godot/project.godot` as well.
+   `godot/project.godot` as well. Raise it for every release: the update box below compares
+   these numbers.
+5. Once Google Play shows the new version (after review), tell the apps already on phones:
+   open a Command Prompt in this folder and run `set-app-version.bat 1.0.9` (with the new
+   `config/version`). From their next start, the older apps show **Update available** with
+   *Update now* (opens the game's Play Store page) and *Later*: every version from 1.0.8 on,
+   the first with this box (for 1.0.7 see below). It never opens over a game in progress,
+   only on the login screen or the menu, and comes back each time the app is opened again.
+   Do it only after Play shows the update; before that the button opens a page without it.
+   It changes one row in the live database: no deployment, and nobody's game is interrupted.
+   - `set-app-version.bat 1.0.8 --minimum 1.0.8` also makes every older version **Update
+     needed**: no Later, and the box stays until the app is updated. Keep it for a change
+     the older apps cannot play with.
+   - `set-app-version.bat` alone shows what is announced; `--minimum none` lifts the minimum.
+   - The account, coins, friends and the login live on the server, so an updated app starts
+     logged in, exactly where the player left off.
+   - 1.0.7 was released before the box existed and cannot show it. Instead the server sends
+     it a message box ("A new version of Namma Rummy (1.0.8) is out. Open the Play Store...")
+     a few seconds after it connects, at most once an hour and never at a table.
 
 `build-android.bat debug` makes a test `.apk` that keeps the Server field, for playing
 against the backend on your PC before the public server exists.

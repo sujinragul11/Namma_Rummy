@@ -8,6 +8,11 @@ extends Control
 ##
 ## It also looks after what a phone needs around the screens: keeping clear of the notch,
 ## the back button, and catching up after the app was in the background.
+##
+## And it offers a newer version of the app: it asks the server once the loading screen has
+## seen it answer, and again when the app comes back after UPDATE_RECHECK_SECONDS in the
+## background. The UpdateBox shows over the login form or the menu only; a player at a table
+## gets it when they are back at the menu.
 
 const SCREENS := {
 	"home": preload("res://scenes/home.tscn"),
@@ -15,6 +20,8 @@ const SCREENS := {
 	"table": preload("res://scenes/table.tscn"),
 }
 const FADE_SECONDS := 0.22
+## Back from the background after this long, the app asks again whether a newer version is out
+const UPDATE_RECHECK_SECONDS := 60 * 60
 
 ## False leaves out the loading screen: for tests that fake a login without a server.
 var wait_for_server := true
@@ -23,6 +30,9 @@ var _showing := ""
 var _drift: DriftingSuits
 var _server_seen := false  # the loading screen has seen the server answer since the app started
 var _connected_as := ""  # the player whose login the loading screen saw accepted; "" for none
+var _update_box: UpdateBox
+var _update_asked_at := 0.0  # unix time of the last question about a newer version; 0 for none
+var _update_put_off := false  # the player chose "Later" since then
 
 @onready var _screen: Control = %Screen
 
@@ -38,6 +48,11 @@ func _ready() -> void:
 	Game.invite_received.connect(_on_invite)
 	Game.donkey.changed.connect(_refresh)
 	Game.donkey.invite_received.connect(_on_donkey_invite)
+	# Over every screen, under the messages and questions of Ui
+	_update_box = UpdateBox.new()
+	add_child(_update_box)
+	_update_box.closed.connect(func() -> void: _update_put_off = true)
+	Game.update_changed.connect(_offer_update)
 	get_viewport().size_changed.connect(_keep_clear_of_cutouts)
 	_keep_clear_of_cutouts()
 	_refresh()
@@ -48,6 +63,10 @@ func _notification(what: int) -> void:
 		_on_back()
 	elif what == NOTIFICATION_APPLICATION_RESUMED:
 		Game.resync()
+		# Opened again after a long time: a newer version may have come out meanwhile. The wall
+		# clock, as a phone's tick clock stands still while it sleeps.
+		if _update_asked_at > 0.0 and Time.get_unix_time_from_system() - _update_asked_at >= UPDATE_RECHECK_SECONDS:
+			_ask_for_update()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -82,6 +101,10 @@ func _refresh() -> void:
 						wanted = "donkey_table"
 	if wanted == _showing:
 		return
+	if wanted == "home":
+		_offer_update.call_deferred()  # one that waited for the end of a game
+	elif _update_box.visible:
+		_update_box.put_away()  # a lobby or a table opens: offered again back at the menu
 	# Back from a game, the menu opens on the game that was played
 	if wanted in ["lobby", "table"]:
 		DonkeyHome.chosen = false
@@ -122,9 +145,29 @@ func _must_wait() -> bool:
 
 # The server has answered and, with a login, accepted it: the game can be shown.
 func _on_loaded() -> void:
+	var first := not _server_seen
 	_server_seen = true
 	_connected_as = Game.player_id if Game.is_logged_in() else ""
 	_refresh()
+	if first:
+		_ask_for_update()
+
+
+func _ask_for_update() -> void:
+	_update_asked_at = Time.get_unix_time_from_system()
+	_update_put_off = false  # a new start (or a long time away): offered again
+	Game.check_for_update()
+
+
+# The server has said whether a newer version is out. Offered over the login form or the
+# menu; at a table or in a lobby it waits until the player is back at the menu (_refresh).
+func _offer_update() -> void:
+	if not Game.update_available():
+		_update_box.put_away()  # an announcement taken back
+		return
+	if _showing != "home" or (_update_put_off and not Game.update_required()):
+		return
+	_update_box.open()
 
 
 # The back button never throws the player out of a game without asking.

@@ -12,6 +12,7 @@ const Game = require('./models/Game');
 const Avatar = require('./models/Avatar');
 const DailyBonus = require('./models/DailyBonus');
 const AdReward = require('./models/AdReward');
+const AppRelease = require('./models/AppRelease');
 const Session = require('./models/Session');
 const PhoneVerification = require('./sms/PhoneVerification');
 const {
@@ -674,6 +675,19 @@ export function createApp({ io, socketManager, donkeyManager }) {
 
   // Health check
   app.get('/health', (c) => c.json({ status: 'OK', timestamp: new Date().toISOString() }));
+
+  // Is there a newer app? Asked at every start, before logging in:
+  // /api/app/version?platform=android&version=1.0.8 (see models/AppRelease.js)
+  app.get('/api/app/version', async (c) => {
+    const platform = cleanText(c.req.query('platform')).toLowerCase();
+    const version = cleanText(c.req.query('version'));
+    try {
+      return c.json(await AppRelease.check(platform, version));
+    } catch (error) {
+      console.error('App version check error:', error.message);
+      return internalError(c);
+    }
+  });
 
   app.onError((error, c) => {
     if (error.forBody) return c.json({ error: error.message }, error.status);
