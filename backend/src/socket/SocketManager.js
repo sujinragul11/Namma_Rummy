@@ -6,6 +6,7 @@ const Avatar = require('../models/Avatar');
 const DailyBonus = require('../models/DailyBonus');
 const AdReward = require('../models/AdReward');
 const AppRelease = require('../models/AppRelease');
+const FestivalGift = require('../models/FestivalGift');
 const Session = require('../models/Session');
 const db = require('../database/db');
 const { FriendsManager, WatchedMap } = require('./FriendsManager');
@@ -89,6 +90,11 @@ class SocketManager {
       await AppRelease.ensureSchema();
     } catch (error) {
       console.error('Failed to prepare the database for app releases:', error.message);
+    }
+    try {
+      await FestivalGift.ensureSchema();
+    } catch (error) {
+      console.error('Failed to prepare the database for festival gifts:', error.message);
     }
     try {
       await BotAccounts.prepare(); // before the games come back: they may have computer players
@@ -244,6 +250,18 @@ class SocketManager {
     this.io.to(this.userRoom(userId)).emit('adReward', status);
   }
 
+  // A festival's gift (see models/FestivalGift.js): given on the player's first connection while
+  // the festival lasts, and told of on every connection until the app says it has shown it.
+  // Never fails: trouble here must not keep the player's balance from them.
+  async greetFestivals(socket) {
+    try {
+      const gifts = await FestivalGift.greeting(socket.data.userId);
+      if (socket.connected) for (const gift of gifts) socket.emit('festivalGift', gift);
+    } catch (error) {
+      console.error('Failed to greet a player for the festivals:', error.message);
+    }
+  }
+
   // Tells a player how many coins they have now
   sendCoins(userId, balance) {
     if (balance === null || balance === undefined) return;
@@ -316,11 +334,18 @@ class SocketManager {
       this.ready.then(() => {
         if (!socket.connected) return;
         this.resumeGame(userId);
-        // and tell them how many coins they have
-        Coins.balance(userId)
+        // and tell them how many coins they have, a festival's gift in them
+        this.greetFestivals(socket)
+          .then(() => Coins.balance(userId))
           .then(balance => this.sendCoins(userId, balance))
           .catch(error => console.error('Failed to read a balance:', error.message));
         this.appUpdates.greet(socket);
+      });
+
+      // The app has shown a festival's gift: it is not told of it again
+      socket.on('festivalGiftSeen', (data) => {
+        FestivalGift.markSeen(userId, data && data.festival)
+          .catch(error => console.error('Failed to note a festival gift as seen:', error.message));
       });
 
       // Replies go through the acknowledgement callback when the client passes one

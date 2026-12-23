@@ -11,6 +11,13 @@ extends Control
 ## its address). The login is never dropped here: the game connection keeps trying by itself,
 ## and this screen goes as soon as it gets through.
 ##
+## On a festival's days (by the phone's calendar, Config.today) a festival look takes the place
+## of the logo, the suits and the words: ChristmasLoading on 25 December 2026, NewYearLoading
+## from 1 to 3 January 2027 (festive_look). This screen still does the connecting and keeps its
+## "can't reach the server" box on top; the look gets the words (`status`), a bar to fill
+## (`set_progress`, then `finish`) and the stay it asks for (`min_seconds`), and this screen goes
+## once that bar is full. On other days nothing of them is made.
+##
 ## Main shows it, and puts the next screen in its place when `finished` comes.
 
 signal finished
@@ -27,6 +34,9 @@ const BOOT_COLOR := Color(0.0705882, 0.247059, 0.0901961)
 ## The shortest time on screen, so that the logo and the suits are seen rather than flicker past
 const FIRST_SECONDS := 1.6  # at the start, the rise from the boot splash included
 const LOGIN_SECONDS := 0.6  # after logging in
+const FESTIVE_SECONDS := 3.0  # at the start on a festival's day, for a look that does not say
+## A festival look gets this long at most to fill its bar after finish(), then this screen goes
+const FESTIVE_FILL_SECONDS := 2.5
 ## Once connected, how long to wait for the first news: the coins, or a table to go back to
 const SETTLE_SECONDS := 1.5
 ## When the wait gets explained, and when "Try again" is offered
@@ -72,6 +82,13 @@ var _pose_tween: Tween
 var _float_time := 0.0
 var _until_twinkle := 1.2
 var _until_shine := 1.0
+var _left_at := -1.0  # _elapsed when it began to leave
+var _fading := false
+
+## The festival look of the day (see festive_look); null on other days
+var _festive: Control
+var _night: ColorRect  # under the festival look: its first frame may not be painted yet
+var _scrim: ColorRect  # darkens the festival look under the "can't reach the server" box
 
 var _cover: ColorRect
 var _halo: TextureRect
@@ -93,15 +110,23 @@ func _ready() -> void:
 	Game.state_changed.connect(_on_news)
 	resized.connect(_snap_to_pose)
 
+	_festive = festive_look(Config.today())
+	if _festive != null:
+		_wear_festive_look()
+		_say("Signing you in..." if after_login else "Connecting to the game server...")
+		_snap_to_pose()
+		_place()
+		return
+
 	if after_login:
-		_status.text = "Signing you in..."
+		_say("Signing you in...")
 		_snap_to_pose()
 		_place()
 		Ui.pop_in(_logo)
 		return
 
 	# The first frame is the boot splash itself; then the cloth shows and the logo rises
-	_status.text = "Connecting to the game server..."
+	_say("Connecting to the game server...")
 	_cover.visible = true
 	_pose = Pose.BOOT
 	_snap_to_pose()
@@ -117,9 +142,18 @@ func _ready() -> void:
 	_go_to(Pose.WAITING, 0.8, 0.15)
 
 
+## The festival look for that day ({year, month, day}), new; null on an ordinary day.
+static func festive_look(date: Dictionary) -> Control:
+	if ChristmasLoading.is_on(date):
+		return ChristmasLoading.new()
+	if NewYearLoading.is_on(date):
+		return NewYearLoading.new()
+	return null
+
+
 ## True once this screen may give way: the server has answered and accepted the login.
 func is_done() -> bool:
-	if _elapsed < (LOGIN_SECONDS if after_login else FIRST_SECONDS):
+	if _elapsed < _shortest_stay():
 		return false
 	if Game.is_logged_in():
 		return _online_at >= 0.0 and (_settled or _elapsed - _online_at >= SETTLE_SECONDS)
@@ -141,10 +175,14 @@ func _process(delta: float) -> void:
 
 	if not _leaving:
 		_ask_server_when_useful()
+		if _festive != null:
+			_festive.call("set_progress", _progress())
 		if is_done():
 			_leave()
 		else:
 			_explain_the_wait()
+	elif _festive != null and not _fading and (_festive_full() or _elapsed - _left_at >= FESTIVE_FILL_SECONDS):
+		_fade_out_festive()
 	_animate(delta)
 	_place()
 
@@ -204,6 +242,70 @@ func _build() -> void:
 	add_child(_status)
 
 	_build_trouble()
+
+
+# The festival look in place of the logo, the suits and the words, from the very first frame.
+# The "can't reach the server" box stays on top of it.
+func _wear_festive_look() -> void:
+	for own: CanvasItem in [_cover, _halo, _logo, _suits, _status]:
+		own.hide()
+	_night = _layer_color(Color(0.03, 0.05, 0.14))
+	_festive.set("after_login", after_login)  # it starts from that, so before it is added
+	add_child(_festive)
+	_scrim = _layer_color(Color(0.0, 0.0, 0.0, 0.0))
+	move_child(_trouble, -1)
+	resized.connect(_spread_festive_look)
+	_spread_festive_look()
+
+
+func _layer_color(color: Color) -> ColorRect:
+	var layer := ColorRect.new()
+	layer.color = color
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(layer)
+	return layer
+
+
+# The festival look reaches past the safe area this screen lies in, to the window's edges, as the
+# boot splash it takes over from does.
+func _spread_festive_look() -> void:
+	var window := get_viewport().get_visible_rect().size
+	for layer: Control in [_night, _festive, _scrim]:
+		layer.offset_left = -global_position.x
+		layer.offset_top = -global_position.y
+		layer.offset_right = window.x - global_position.x - size.x
+		layer.offset_bottom = window.y - global_position.y - size.y
+
+
+# How far the connecting has got, for the festival look's bar: the server answering, the game
+# connection opening, the first news over it. finish() fills the rest.
+func _progress() -> float:
+	if not Game.is_logged_in():
+		return 0.9 if _server_answered else 0.15
+	if _online_at >= 0.0:
+		return 0.9 if _settled else 0.7
+	return 0.4 if _server_answered else 0.15
+
+
+# The least time on screen, so that what it shows is seen rather than flickers past.
+func _shortest_stay() -> float:
+	if _festive != null and _festive.has_method("min_seconds"):
+		return float(_festive.call("min_seconds"))
+	if _festive != null and not after_login:
+		return FESTIVE_SECONDS
+	return LOGIN_SECONDS if after_login else FIRST_SECONDS
+
+
+func _festive_full() -> bool:
+	return not _festive.has_method("shown_progress") or float(_festive.call("shown_progress")) >= 0.999
+
+
+# The words under the suits, or under the festival look's bar (which adds its own dots).
+func _say(text: String) -> void:
+	_status.text = text
+	if _festive != null:
+		_festive.set("status", text.rstrip("."))
 
 
 # The box that says the server cannot be reached, with "Try again".
@@ -323,8 +425,8 @@ func _explain_the_wait() -> void:
 	var refused := _refused_since >= 0.0 and _waited - _refused_since >= REFUSED_SECONDS
 	if _waited >= give_up or refused:
 		_show_trouble()
-	elif _waited >= SLOW_SECONDS and _pose == Pose.WAITING:
-		_status.text = "Connecting to the game. This can take up to a minute..."
+	elif _waited >= SLOW_SECONDS and _pose == Pose.WAITING and not _status.text.begins_with("Connecting to the game."):
+		_say("Connecting to the game. This can take up to a minute...")
 
 
 func _show_trouble() -> void:
@@ -338,6 +440,10 @@ func _show_trouble() -> void:
 	tween.tween_property(_trouble, "modulate:a", 1.0, 0.3).set_delay(0.2)
 	tween.tween_property(_suits, "modulate:a", 0.0, 0.2)
 	tween.tween_property(_status, "modulate:a", 0.0, 0.2)
+	if _festive != null:
+		if _festive.has_method("set_trouble"):
+			_festive.call("set_trouble", true)
+		tween.tween_property(_scrim, "color:a", 0.55, 0.3)
 	Sound.play("warning")
 
 
@@ -346,12 +452,16 @@ func _on_try_again() -> void:
 	_refused_since = -1.0
 	_server_answered = false
 	_probe_at = _elapsed
-	_status.text = "Connecting to the game server..."
+	_say("Connecting to the game server...")
 	_go_to(Pose.WAITING, 0.5)
 	var tween := create_tween().set_parallel()
 	tween.tween_property(_trouble, "modulate:a", 0.0, 0.2)
 	tween.tween_property(_suits, "modulate:a", 1.0, 0.3).set_delay(0.2)
 	tween.tween_property(_status, "modulate:a", 1.0, 0.3).set_delay(0.2)
+	if _festive != null:
+		if _festive.has_method("set_trouble"):
+			_festive.call("set_trouble", false)
+		tween.tween_property(_scrim, "color:a", 0.0, 0.3)
 	tween.chain().tween_callback(_trouble.hide)
 
 
@@ -378,9 +488,16 @@ func _on_news() -> void:
 
 func _leave() -> void:
 	_leaving = true
+	_left_at = _elapsed
+	var welcome := ("Welcome, %s!" if after_login else "Welcome back, %s!") % str(Game.user.get("username", ""))
+	if _festive != null:
+		_festive.call("finish")
+		if Game.is_logged_in():
+			_say(welcome)
+		return  # it fades out once the festival look's bar is full (_process)
 	var tween := create_tween()
 	if Game.is_logged_in():
-		_status.text = ("Welcome, %s!" if after_login else "Welcome back, %s!") % str(Game.user.get("username", ""))
+		_say(welcome)
 		_status.add_theme_color_override("font_color", Ui.GOLD)
 		_status.modulate.a = 1.0
 		_suits.modulate.a = 1.0
@@ -390,6 +507,15 @@ func _leave() -> void:
 	tween.tween_property(self, "modulate:a", 0.0, 0.35).set_trans(Tween.TRANS_SINE)
 	tween.tween_property(self, "_pose_scale", _pose_scale * 1.08, 0.35).set_trans(Tween.TRANS_SINE)
 	tween.chain().tween_callback(finished.emit)
+
+
+# The festival look's bar is full: a moment to see it and the welcome, then away.
+func _fade_out_festive() -> void:
+	_fading = true
+	var tween := create_tween()
+	tween.tween_interval(0.5)
+	tween.tween_property(self, "modulate:a", 0.0, 0.35).set_trans(Tween.TRANS_SINE)
+	tween.tween_callback(finished.emit)
 
 
 func _go_to(pose: Pose, seconds: float, delay: float = 0.0) -> void:
@@ -426,6 +552,8 @@ func _pose_target(pose: Pose) -> Array:
 
 
 func _animate(delta: float) -> void:
+	if _festive != null:
+		return  # the festival look moves by itself
 	# A glint crosses the logo now and then, and a sparkle catches it
 	_until_shine -= delta
 	if _until_shine <= 0.0:
@@ -458,8 +586,8 @@ func _place() -> void:
 
 	# On a phone, the keyboard for the server address covers the lower half: the box moves up
 	var keyboard := DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD) and DisplayServer.virtual_keyboard_get_height() > 0
-	_logo.visible = not keyboard
-	_halo.visible = not keyboard
+	_logo.visible = not keyboard and _festive == null
+	_halo.visible = not keyboard and _festive == null
 	_trouble.position = Vector2((size.x - _trouble.size.x) / 2.0, 12.0 if keyboard else size.y * 0.37)
 
 

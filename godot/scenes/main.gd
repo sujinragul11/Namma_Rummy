@@ -13,6 +13,13 @@ extends Control
 ## seen it answer, and again when the app comes back after UPDATE_RECHECK_SECONDS in the
 ## background. The UpdateBox shows over the login form or the menu only; a player at a table
 ## gets it when they are back at the menu.
+##
+## And the festivals: the gifts the server tells of (FestivalGift on the server) show over the
+## menu, the New Year's in a NewYearGiftBox and Pongal's on the Pongal page (PongalReward alone
+## once the page has been seen, or after the festival); and the Pongal page shows by itself once
+## per app start on its days. One thing at a time, never over a game or the update box; the
+## server is told when a gift has been shown, so it stops telling. (The festival looks of the
+## loading screen are LoadingScreen's.)
 
 const SCREENS := {
 	"home": preload("res://scenes/home.tscn"),
@@ -33,6 +40,11 @@ var _connected_as := ""  # the player whose login the loading screen saw accepte
 var _update_box: UpdateBox
 var _update_asked_at := 0.0  # unix time of the last question about a newer version; 0 for none
 var _update_put_off := false  # the player chose "Later" since then
+var _festival_gifts: Array[Dictionary] = []  # gifts the server told of, waiting for the menu
+var _festival_view: Control  # the festival's box, card or page over the menu; null for none
+var _festival_view_gift: Dictionary = {}  # the gift it shows; empty for the Pongal page alone
+var _festival_seen := {}  # festival id -> true: this player's gift has been shown
+var _pongal_page_shown := false  # since the app started
 
 @onready var _screen: Control = %Screen
 
@@ -52,7 +64,9 @@ func _ready() -> void:
 	_update_box = UpdateBox.new()
 	add_child(_update_box)
 	_update_box.closed.connect(func() -> void: _update_put_off = true)
+	_update_box.visibility_changed.connect(_show_festival, CONNECT_DEFERRED)  # one that waited for it
 	Game.update_changed.connect(_offer_update)
+	Game.festival_gift.connect(_on_festival_gift)
 	get_viewport().size_changed.connect(_keep_clear_of_cutouts)
 	_keep_clear_of_cutouts()
 	_refresh()
@@ -84,6 +98,7 @@ func loading() -> bool:
 func _refresh() -> void:
 	if not Game.is_logged_in():
 		_connected_as = ""  # whoever logs in next waits for the game connection again
+		_forget_festival_gifts()
 	var wanted := "home"
 	if _must_wait():
 		wanted = "loading"
@@ -102,9 +117,12 @@ func _refresh() -> void:
 	if wanted == _showing:
 		return
 	if wanted == "home":
-		_offer_update.call_deferred()  # one that waited for the end of a game
-	elif _update_box.visible:
-		_update_box.put_away()  # a lobby or a table opens: offered again back at the menu
+		_show_festival.call_deferred()  # a gift that waited for the end of a game, before
+		_offer_update.call_deferred()  # an update that waited too
+	else:
+		_put_away_festival(true)  # a lobby or a table opens: shown again back at the menu
+		if _update_box.visible:
+			_update_box.put_away()
 	# Back from a game, the menu opens on the game that was played
 	if wanted in ["lobby", "table"]:
 		DonkeyHome.chosen = false
@@ -167,7 +185,118 @@ func _offer_update() -> void:
 		return
 	if _showing != "home" or (_update_put_off and not Game.update_required()):
 		return
+	if is_instance_valid(_festival_view):
+		return  # offered once the festival's box or page has gone
 	_update_box.open()
+
+
+# The server has given us a festival's coins, or tells again of a gift not shown yet (it does on
+# every connection until told). It waits for the menu: never over a game.
+func _on_festival_gift(gift: Dictionary) -> void:
+	var festival := str(gift.get("festival", ""))
+	if _festival_seen.has(festival):
+		Game.mark_festival_seen(festival)  # our word did not reach the server
+		return
+	if is_instance_valid(_festival_view) and _festival_view_gift.get("festival") == festival:
+		return  # on screen now
+	for waiting in _festival_gifts:
+		if waiting.get("festival") == festival:
+			return
+	if festival == "pongal-2027" and _festival_view is PongalPage and _festival_view_gift.is_empty() and (_festival_view as PongalPage).show_reward(gift):
+		_festival_view_gift = gift  # the Pongal page on screen shows its card
+		return
+	_festival_gifts.append(gift)
+	_show_festival.call_deferred()
+
+
+# The next gift, or the Pongal page of the day, over the menu: one at a time, not over the update
+# box, and nothing while this version must be updated before anything else.
+func _show_festival() -> void:
+	if _showing != "home" or is_instance_valid(_festival_view) or _update_box.visible or Game.update_required():
+		return
+	while not _festival_gifts.is_empty():
+		var gift: Dictionary = _festival_gifts.pop_front()
+		match str(gift.get("festival", "")):
+			"newyear-2027":
+				var box := NewYearGiftBox.new()
+				box.closed.connect(_on_festival_view_gone.bind(box))
+				_open_festival_view(box, gift)
+				box.show_gift(gift)
+				return
+			"pongal-2027":
+				if PongalPage.is_on(Config.today()) and not _pongal_page_shown:
+					_open_pongal_page(gift).show_reward(gift)
+				else:
+					# After the festival, or once its page has been seen: the card on its own
+					var card := PongalReward.from_gift(gift)
+					card.collected.connect(_on_festival_view_gone.bind(card))
+					_open_festival_view(card, gift)
+				return
+		# Any other festival is one this version cannot show: a newer one will
+	# The page itself, over the menu (not the login form: its gift comes with the login)
+	if PongalPage.is_on(Config.today()) and not _pongal_page_shown and Game.is_logged_in():
+		_open_pongal_page({})
+
+
+func _open_pongal_page(gift: Dictionary) -> PongalPage:
+	_pongal_page_shown = true
+	var page := PongalPage.new()
+	page.reward_closed.connect(_on_festival_gift_seen)
+	page.done.connect(_on_festival_view_gone.bind(page))
+	page.add_to_group(FriendsPanel.BACK_GROUP)  # the back button closes it (not while the card is up)
+	_open_festival_view(page, gift)
+	return page
+
+
+func _open_festival_view(view: Control, gift: Dictionary) -> void:
+	_festival_view = view
+	_festival_view_gift = gift
+	add_child(view)  # over the screens and the update box, under Ui's messages
+
+
+# A gift has been shown: the server is told, so it stops telling.
+func _on_festival_gift_seen(festival: String) -> void:
+	_festival_seen[festival] = true
+	Game.mark_festival_seen(festival)
+
+
+# The box, the card or the page has gone: the next one may come, or the update box.
+func _on_festival_view_gone(view: Control) -> void:
+	if view != _festival_view:
+		return
+	var festival := str(_festival_view_gift.get("festival", ""))
+	if not festival.is_empty() and not _festival_seen.has(festival):
+		if view is PongalPage:
+			_festival_gifts.push_front(_festival_view_gift)  # Let's Play came before its card did
+		else:
+			_on_festival_gift_seen(festival)
+	_festival_view = null
+	_festival_view_gift = {}
+	if not view.is_queued_for_deletion():
+		view.queue_free()
+	_show_festival()
+	_offer_update()
+
+
+# A lobby or a table opens, or the player logged out: the festival's box or page goes, and with
+# `keep_gift` its gift waits for the menu again.
+func _put_away_festival(keep_gift: bool) -> void:
+	if not is_instance_valid(_festival_view):
+		return
+	var festival := str(_festival_view_gift.get("festival", ""))
+	if keep_gift and not festival.is_empty() and not _festival_seen.has(festival):
+		_festival_gifts.push_front(_festival_view_gift)
+	_festival_view.queue_free()
+	_festival_view = null
+	_festival_view_gift = {}
+
+
+# Logged out: the next login brings its own gifts.
+func _forget_festival_gifts() -> void:
+	_festival_gifts.clear()
+	_festival_seen.clear()
+	if not _festival_view_gift.is_empty():
+		_put_away_festival(false)
 
 
 # The back button never throws the player out of a game without asking.

@@ -52,6 +52,10 @@ signal chat_blocks_changed
 signal item_thrown(toss: Dictionary)
 ## The server has said whether a newer version of the app is out (see `update`).
 signal update_changed
+## The server has given us a festival's coins, or tells again of a gift we have not been shown:
+## {"festival" (e.g. "newyear-2027"), "coins", "balance" (ours, the gift in it), "title",
+## "message"}. Main shows it; mark_festival_seen() then stops the telling.
+signal festival_gift(gift: Dictionary)
 
 const HTTP_TIMEOUT := 10.0
 ## What the server answers to a move when it no longer has the table we are sitting at.
@@ -1064,6 +1068,14 @@ func open_store(opener := Callable()) -> void:
 	opener.call(page)
 
 
+# ---------- festival gifts ----------
+
+## The gift of `festival` (its id, e.g. "newyear-2027") has been shown to the player: the server
+## stops telling us of it on every connection. Unheard while offline, it is simply told again.
+func mark_festival_seen(festival: String) -> void:
+	socket.send_event("festivalGiftSeen", {"festival": festival})
+
+
 # ---------- friends ----------
 
 ## Asks a player to be our friend. If they had already asked us, this accepts.
@@ -1431,6 +1443,8 @@ func _on_event(event_name: String, payload: Variant) -> void:
 			_apply_bonus(payload)
 		"adReward":
 			_apply_ad_reward(payload)
+		"festivalGift":
+			festival_gift.emit(payload)
 		"friendsState":
 			_apply_friends(payload)
 		"gameInvite":

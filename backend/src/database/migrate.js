@@ -5,6 +5,7 @@ const DailyBonus = require('../models/DailyBonus');
 const AdReward = require('../models/AdReward');
 const Session = require('../models/Session');
 const AppRelease = require('../models/AppRelease');
+const FestivalGift = require('../models/FestivalGift');
 
 const createTables = async () => {
   try {
@@ -132,6 +133,9 @@ const createTables = async () => {
 
     // The newest app in each store, for the update box; the server also does this at every start
     await AppRelease.ensureSchema();
+
+    // The festivals' free coins, once per player; the server also does this at every start
+    await FestivalGift.ensureSchema();
 
     console.log('✅ All tables created successfully!');
 

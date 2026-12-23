@@ -7,6 +7,7 @@ extends Node
 ## `--side=left` / `--side=right` makes the window fill that half of the screen.
 ## `--store-build` shows the game the way the app stores get it (see `store_build`).
 ## `--mute` keeps this run silent.
+## `--today=2027-01-01` shows the festival screens of that day (see `today`; not in store builds).
 ## All options are also accepted after the `--` separator.
 
 ## The public game server the app store builds play on. It must start with https://.
@@ -35,6 +36,9 @@ var music_on := true
 var sound_on := true
 ## Silent for this run only (`--mute`); the saved switches stay as they are.
 var muted := false
+## The day this run pretends it is, "2027-01-01" (`--today=`), for testing the festival screens;
+## empty for the phone's own calendar. Store builds ignore it.
+var today_override := ""
 ## The Chat switch at the table: off hides what the other players write (their emoji still show).
 var chat_on := true
 ## The Speaker switch of the voice chat: off, the other players are not heard.
@@ -56,6 +60,8 @@ func _ready() -> void:
 			store_build = true
 		elif argument == "--mute":
 			muted = true
+		elif argument.begins_with("--today="):
+			today_override = argument.trim_prefix("--today=")
 
 	_file.load(_path())  # no file yet just means this is the first run
 	music_on = _file.get_value("sound", "music", true)
@@ -76,6 +82,16 @@ func set_server_url(url: String) -> void:
 	server_url = clean_server_url(url)
 	_file.set_value("server", "url", server_url)
 	_file.save(_path())
+
+
+## Today by the phone's own calendar, as {year, month, day}. The festival screens go by it, each
+## on its own days (ChristmasLoading, NewYearLoading, PongalPage), so they come and go by
+## themselves. A test run can pretend another day (today_override).
+func today() -> Dictionary:
+	var parts := today_override.split("-")
+	if parts.size() == 3 and not store_build:
+		return {"year": int(parts[0]), "month": int(parts[1]), "day": int(parts[2])}
+	return Time.get_date_dict_from_system()
 
 
 ## The server a test build uses until another address is typed in.
